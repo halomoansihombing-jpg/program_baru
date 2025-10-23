@@ -1,0 +1,634 @@
+
+Sekarang saya akan membuat file blueprint untuk routing:
+
+```python:%5Cnababannono-sys%5CLPM%5Capp%5Cmain%5C__init__.py
+from flask import Blueprint
+
+bp = Blueprint('main', __name__)
+
+from app.main import routes
+```
+
+```python:%5Cnababannono-sys%5CLPM%5Capp%5Cmain%5Croutes.py
+from flask import render_template, request, flash, redirect, url_for
+from app.main import bp
+from app.models import Berita, Program, ProfilLPM, Kontak
+from app import db
+from datetime import datetime
+
+@bp.route('/')
+def index():
+    """Homepage with latest news and programs"""
+    latest_berita = Berita.query.filter_by(is_published=True).order_by(Berita.tanggal.desc()).limit(3).all()
+    active_programs = Program.query.filter_by(is_active=True).order_by(Program.created_at.desc()).limit(3).all()
+    profil = ProfilLPM.query.first()
+    
+    return render_template('index.html', 
+                         latest_berita=latest_berita, 
+                         active_programs=active_programs,
+                         profil=profil)
+
+@bp.route('/profil')
+def profil():
+    """Profile page"""
+    profil = ProfilLPM.query.first()
+    return render_template('profil.html', profil=profil)
+
+@bp.route('/program')
+def program():
+    """Programs page"""
+    programs = Program.query.filter_by(is_active=True).order_by(Program.created_at.desc()).all()
+    return render_template('program.html', programs=programs)
+
+@bp.route('/berita')
+def berita():
+    """News page"""
+    page = request.args.get('page', 1, type=int)
+    berita_list = Berita.query.filter_by(is_published=True).order_by(Berita.tanggal.desc()).paginate(
+        page=page, per_page=6, error_out=False)
+    return render_template('berita.html', berita_list=berita_list)
+
+@bp.route('/berita/<slug>')
+def berita_detail(slug):
+    """News detail page"""
+    berita_item = Berita.query.filter_by(slug=slug, is_published=True).first_or_404()
+    # Increment view count
+    berita_item.views += 1
+    db.session.commit()
+    
+    # Get related news
+    related_berita = Berita.query.filter(
+        Berita.id != berita_item.id,
+        Berita.is_published == True
+    ).order_by(Berita.tanggal.desc()).limit(3).all()
+    
+    return render_template('berita_detail.html', 
+                         berita=berita_item, 
+                         related_berita=related_berita)
+
+@bp.route('/kontak', methods=['GET', 'POST'])
+def kontak():
+    """Contact page"""
+    if request.method == 'POST':
+        try:
+            nama = request.form.get('nama', '').strip()
+            email = request.form.get('email', '').strip()
+            telepon = request.form.get('telepon', '').strip()
+            pesan = request.form.get('pesan', '').strip()
+            
+            # Validation
+            if not all([nama, email, pesan]):
+                flash('Harap isi semua field yang wajib.', 'warning')
+                return redirect(url_for('main.kontak'))
+            
+            # Email validation
+            import re
+            if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', email):
+                flash('Format email tidak valid.', 'warning')
+                return redirect(url_for('main.kontak'))
+            
+            # Save to database
+            kontak_baru = Kontak(
+                nama=nama,
+                email=email,
+                telepon=telepon,
+                pesan=pesan
+            )
+            db.session.add(kontak_baru)
+            db.session.commit()
+            
+            flash('Pesan Anda telah terkirim. Terima kasih!', 'success')
+            return redirect(url_for('main.kontak'))
+            
+        except Exception as e:
+            db.session.rollback()
+            flash('Terjadi kesalahan saat mengirim pesan.', 'danger')
+            return redirect(url_for('main.kontak'))
+    
+    profil = ProfilLPM.query.first()
+    return render_template('kontak.html', profil=profil)
+
+@bp.errorhandler(404)
+def not_found_error(error):
+    return render_template('404.html'), 404
+
+@bp.errorhandler(500)
+def internal_error(error):
+    db.session.rollback()
+    return render_template('500.html'), 500
+```
+
+Sekarang saya akan membuat template untuk homepage:
+
+```html:%5Cnababannono-sys%5CLPM%5Capp%5Ctemplates%5Cindex.html
+{% extends "base.html" %}
+
+{% block title %}Beranda - LPM Universitas HKBP Nommensen Pematangsiantar{% endblock %}
+
+{% block content %}
+<!-- Hero Section -->
+<section class="hero-section">
+    <div class="container">
+        <div class="row align-items-center min-vh-100">
+            <div class="col-lg-6">
+                <div class="hero-content text-center text-lg-start">
+                    <h1 class="hero-title mb-4">
+                        Lembaga Penjaminan Mutu<br>
+                        <span class="text-warning">Universitas HKBP Nommensen</span>
+                    </h1>
+                    <p class="hero-subtitle mb-5">
+                        Menjaga dan meningkatkan mutu pendidikan tinggi melalui sistem penjaminan mutu yang efektif dan berkelanjutan.
+                    </p>
+                    <div class="hero-buttons">
+                        <a href="{{ url_for('main.profil') }}" class="btn btn-warning btn-lg me-3 hero-btn">
+                            <i class="fas fa-info-circle me-2"></i>Tentang Kami
+                        </a>
+                        <a href="{{ url_for('main.program') }}" class="btn btn-outline-light btn-lg hero-btn">
+                            <i class="fas fa-tasks me-2"></i>Program Kami
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="hero-image text-center">
+                    <img src="{{ url_for('static', filename='images/hero-illustration.svg') }}" 
+                         alt="LPM Illustration" 
+                         class="img-fluid animate-float">
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- About Section -->
+<section class="py-5 bg-light">
+    <div class="container">
+        <div class="row align-items-center">
+            <div class="col-lg-6 mb-4 mb-lg-0">
+                <div class="about-image">
+                    <img src="{{ url_for('static', filename='images/about-lpm.jpg') }}" 
+                         alt="Tentang LPM" 
+                         class="img-fluid rounded-3 shadow">
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="about-content">
+                    <h2 class="section-title mb-4">Tentang LPM</h2>
+                    {% if profil %}
+                    <p class="lead mb-4">{{ profil.visi[:200] }}...</p>
+                    <div class="row">
+                        <div class="col-sm-6 mb-3">
+                            <div class="feature-box">
+                                <i class="fas fa-shield-alt fa-2x text-primary mb-3"></i>
+                                <h5>Penjaminan Mutu</h5>
+                                <p>Menjamin mutu pendidikan secara berkelanjutan</p>
+                            </div>
+                        </div>
+                        <div class="col-sm-6 mb-3">
+                            <div class="feature-box">
+                                <i class="fas fa-chart-line fa-2x text-success mb-3"></i>
+                                <h5>Peningkatan Berkala</h5>
+                                <p>Evaluasi dan peningkatan sistem secara berkala</p>
+                            </div>
+                        </div>
+                    </div>
+                    <a href="{{ url_for('main.profil') }}" class="btn btn-primary">
+                        Selengkapnya <i class="fas fa-arrow-right ms-2"></i>
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Programs Section -->
+<section class="py-5">
+    <div class="container">
+        <div class="text-center mb-5">
+            <h2 class="section-title">Program Kerja</h2>
+            <p class="section-subtitle">Berbagai program unggulan LPM dalam menjaga mutu pendidikan</p>
+        </div>
+        
+        {% if active_programs %}
+        <div class="row">
+            {% for program in active_programs %}
+            <div class="col-md-4 mb-4">
+                <div class="card card-program h-100">
+                    {% if program.gambar %}
+                    <img src="{{ url_for('static', filename='uploads/' + program.gambar) }}" 
+                         class="card-img-top" alt="{{ program.nama }}">
+                    {% else %}
+                    <img src="{{ url_for('static', filename='images/default-program.jpg') }}" 
+                         class="card-img-top" alt="{{ program.nama }}">
+                    {% endif %}
+                    <div class="card-body">
+                        <h5 class="card-title">{{ program.nama }}</h5>
+                        <p class="card-text">{{ program.deskripsi[:150] }}...</p>
+                        <a href="#" class="btn btn-outline-primary btn-sm">Detail Program</a>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        
+        <div class="text-center mt-4">
+            <a href="{{ url_for('main.program') }}" class="btn btn-primary">
+                Lihat Semua Program <i class="fas fa-arrow-right ms-2"></i>
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</section>
+
+<!-- News Section -->
+<section class="py-5 bg-light">
+    <div class="container">
+        <div class="text-center mb-5">
+            <h2 class="section-title">Berita Terbaru</h2>
+            <p class="section-subtitle">Informasi terkini seputar kegiatan LPM</p>
+        </div>
+        
+        {% if latest_berita %}
+        <div class="row">
+            {% for berita in latest_berita %}
+            <div class="col-md-4 mb-4">
+                <article class="card h-100">
+                    {% if berita.gambar %}
+                    <img src="{{ url_for('static', filename='uploads/' + berita.gambar) }}" 
+                         class="card-img-top" alt="{{ berita.judul }}">
+                    {% else %}
+                    <img src="{{ url_for('static', filename='images/default-news.jpg') }}" 
+                         class="card-img-top" alt="{{ berita.judul }}">
+                    {% endif %}
+                    <div class="card-body">
+                        <small class="text-muted">
+                            <i class="far fa-calendar me-1"></i>{{ berita.tanggal.strftime('%d %B %Y') }}
+                            <i class="far fa-user ms-2 me-1"></i>{{ berita.author.username }}
+                        </small>
+                        <h5 class="card-title mt-2">
+                            <a href="{{ url_for('main.berita_detail', slug=berita.slug) }}" 
+                               class="text-decoration-none text-dark">
+                                {{ berita.judul }}
+                            </a>
+                        </h5>
+                        <p class="card-text">{{ berita.isi[:150] }}...</p>
+                        <a href="{{ url_for('main.berita_detail', slug=berita.slug) }}" 
+                           class="btn btn-primary btn-sm">
+                            Baca Selengkapnya
+                        </a>
+                    </div>
+                </article>
+            </div>
+            {% endfor %}
+        </div>
+        
+        <div class="text-center mt-4">
+            <a href="{{ url_for('main.berita') }}" class="btn btn-primary">
+                Lihat Semua Berita <i class="fas fa-arrow-right ms-2"></i>
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Contact CTA Section -->
+<section class="py-5 bg-primary text-white">
+    <div class="container text-center">
+        <h2 class="mb-4">Butuh Informasi Lebih Lanjut?</h2>
+        <p class="lead mb-4">Hubungi kami untuk konsultasi atau pertanyaan seputar penjaminan mutu</p>
+        <a href="{{ url_for('main.kontak') }}" class="btn btn-warning btn-lg">
+            <i class="fas fa-envelope me-2"></i>Hubungi Kami
+        </a>
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+.section-title {
+    font-size: 2.5rem;
+    font-weight: 700;
+    color: var(--primary-color);
+    margin-bottom: 1rem;
+}
+
+.section-subtitle {
+    font-size: 1.1rem;
+    color: var(--text-light);
+    margin-bottom: 3rem;
+}
+
+.feature-box {
+    text-align: center;
+    padding: 20px;
+    border-radius: 10px;
+    background: white;
+    box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+    transition: transform 0.3s ease;
+}
+
+.feature-box:hover {
+    transform: translateY(-5px);
+}
+
+.card-program {
+    border: none;
+    border-radius: 15px;
+    overflow: hidden;
+    transition: all 0.3s ease;
+    box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+}
+
+.card-program:hover {
+    transform: translateY(-10px);
+    box-shadow: 0 15px 35px rgba(0,0,0,0.15);
+}
+
+.navbar-scrolled {
+    background-color: rgba(30, 58, 138, 0.95) !important;
+    backdrop-filter: blur(10px);
+}
+</style>
+{% endblock %}
+```
+
+Sekarang saya akan membuat file setup dan instalasi:
+
+```bash:%5Cnababannono-sys%5CLPM%5Csetup.sh
+#!/bin/bash
+
+# Setup Script for LPM Website
+# Universitas HKBP Nommensen Pematangsiantar
+
+echo "=============================================="
+echo "LPM Website Setup Script"
+echo "Universitas HKBP Nommensen Pematangsiantar"
+echo "=============================================="
+
+# Check Python version
+python_version=$(python3 --version 2>&1 | awk '{print $2}')
+required_version="3.8"
+
+if [ "$(printf '%s\n' "$required_version" "$python_version" | sort -V | head -n1)" != "$required_version" ]; then 
+    echo "Error: Python 3.8+ is required. Found: $python_version"
+    exit 1
+fi
+
+echo "✅ Python version check passed: $python_version"
+
+# Create virtual environment
+echo "Creating virtual environment..."
+python3 -m venv venv
+
+# Activate virtual environment
+echo "Activating virtual environment..."
+source venv/bin/activate
+
+# Upgrade pip
+echo "Upgrading pip..."
+pip install --upgrade pip
+
+# Install requirements
+echo "Installing requirements..."
+pip install -r requirements.txt
+
+# Create necessary directories
+echo "Creating necessary directories..."
+mkdir -p app/static/uploads
+mkdir -p app/static/images
+mkdir -p logs
+
+# Create .env file if not exists
+if [ ! -f .env ]; then
+    echo "Creating .env file..."
+    cp .env.example .env
+    echo "⚠️  Please edit .env file with your configuration"
+fi
+
+# Set permissions
+echo "Setting permissions..."
+chmod 755 app/static/uploads
+chmod 755 logs
+
+# Initialize database
+echo "Initializing database..."
+python -c "
+from app import create_app, db
+from app.models import User, ProfilLPM
+app = create_app()
+with app.app_context():
+    db.create_all()
+    # Create default admin if not exists
+    admin = User.query.filter_by(username='admin').first()
+    if not admin:
+        admin = User(username='admin', email='admin@lpm.com', role='admin')
+        admin.set_password('admin123')
+        db.session.add(admin)
+        # Create default profile
+        profil = ProfilLPM.query.first()
+        if not profil:
+            profil = ProfilLPM(
+                nama_lembaga='LPM Universitas HKBP Nommensen Pematangsiantar',
+                visi='Menjadi lembaga penjaminan mutu yang unggul dan terpercaya.',
+                misi='Menyelenggarakan sistem penjaminan mutu yang efektif dan efisien.',
+                alamat='Jl. Sutomo No. 4A Pematangsiantar',
+                telepon='(0622) 23456',
+                email='lpm@uhn.ac.id',
+                website='https://lpm.uhn.ac.id'
+            )
+            db.session.add(profil)
+        db.session.commit()
+        print('✅ Database initialized successfully')
+        print('⚠️  Default admin created: admin/admin123')
+    else:
+        print('✅ Database already initialized')
+"
+
+echo ""
+echo "=============================================="
+echo "Setup completed successfully! 🎉"
+echo ""
+echo "Next steps:"
+echo "1. Edit .env file with your MySQL configuration"
+echo "2. Run: python run.py"
+echo "3. Open browser: http://localhost:5000"
+echo ""
+echo "Default login:"
+echo "Username: admin"
+echo "Password: admin123"
+echo "=============================================="
+```
+
+File .env.example:
+
+```env:%5Cnababannono-sys%5CLPM%5C.env.example
+# Flask Configuration
+FLASK_CONFIG=development
+SECRET_KEY=your-super-secret-key-change-this-in-production
+
+# Database Configuration
+MYSQL_USER=root
+MYSQL_PASSWORD=your-mysql-password
+MYSQL_HOST=localhost
+MYSQL_PORT=3306
+MYSQL_DB=lpm_db
+
+# Email Configuration (Optional)
+MAIL_SERVER=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USE_TLS=True
+MAIL_USERNAME=your-email@gmail.com
+MAIL_PASSWORD=your-app-password
+
+# File Upload Configuration
+MAX_CONTENT_LENGTH=16777216
+UPLOAD_FOLDER=app/static/uploads
+
+# Security Configuration
+SECURITY_PASSWORD_SALT=your-password-salt
+WTF_CSRF_TIME_LIMIT=3600
+```
+
+Sekarang saya akan membuat file blueprint untuk autentikasi:
+
+```python:%5Cnababannono-sys%5CLPM%5Capp%5Cauth%5C__init__.py
+from flask import Blueprint
+
+bp = Blueprint('auth', __name__)
+
+from app.auth import routes
+```
+
+```python:%5Cnababannono-sys%5CLPM%5Capp%5Cauth%5Croutes.py
+from flask import render_template, request, flash, redirect, url_for, session
+from flask_login import login_user, logout_user, login_required, current_user
+from app.auth import bp
+from app.models import User
+from app import db
+from datetime import datetime
+import re
+
+@bp.route('/login', methods=['GET', 'POST'])
+def login():
+    """User login"""
+    if current_user.is_authenticated:
+        return redirect(url_for('main.index'))
+    
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '').strip()
+        remember_me = request.form.get('remember_me', False)
+        
+        # Validation
+        if not username or not password:
+            flash('Username dan password wajib diisi.', 'warning')
+            return redirect(url_for('auth.login'))
+        
+        # Find user
+        user = User.query.filter_by(username=username).first()
+        
+        if user and user.check_password(password):
+            if not user.is_active:
+                flash('Akun Anda telah dinonaktifkan.', 'danger')
+                return redirect(url_for('auth.login'))
+            
+            # Update last login
+            user.last_login = datetime.utcnow()
+            db.session.commit()
+            
+            # Login user
+            login_user(user, remember=remember_me)
+            
+            # Log successful login
+            flash('Login berhasil! Selamat datang, {}.'.format(user.username), 'success')
+            
+            # Redirect to next page or dashboard
+            next_page = request.args.get('next')
+            if next_page and next_page.startswith('/'):
+                return redirect(next_page)
+            
+            if user.has_role('admin'):
+                return redirect(url_for('admin.dashboard'))
+            else:
+                return redirect(url_for('main.index'))
+        else:
+            flash('Username atau password salah.', 'danger')
+            return redirect(url_for('auth.login'))
+    
+    return render_template('auth/login.html')
+
+@bp.route('/logout')
+@login_required
+def logout():
+    """User logout"""
+    username = current_user.username
+    logout_user()
+    flash('Anda telah berhasil logout. Sampai jumpa, {}!'.format(username), 'info')
+    return redirect(url_for('main.index'))
+
+@bp.route('/profile')
+@login_required
+def profile():
+    """User profile"""
+    return render_template('auth/profile.html')
+
+@bp.route('/change-password', methods=['GET', 'POST'])
+@login_required
+def change_password():
+    """Change user password"""
+    if request.method == 'POST':
+        current_password = request.form.get('current_password', '').strip()
+        new_password = request.form.get('new_password', '').strip()
+        confirm_password = request.form.get('confirm_password', '').strip()
+        
+        # Validation
+        if not all([current_password, new_password, confirm_password]):
+            flash('Semua field wajib diisi.', 'warning')
+            return redirect(url_for('auth.change_password'))
+        
+        if not current_user.check_password(current_password):
+            flash('Password saat ini salah.', 'danger')
+            return redirect(url_for('auth.change_password'))
+        
+        if new_password != confirm_password:
+            flash('Password baru dan konfirmasi tidak cocok.', 'danger')
+            return redirect(url_for('auth.change_password'))
+        
+        if len(new_password) < 6:
+            flash('Password baru minimal 6 karakter.', 'warning')
+            return redirect(url_for('auth.change_password'))
+        
+        # Update password
+        current_user.set_password(new_password)
+        db.session.commit()
+        
+        flash('Password berhasil diubah.', 'success')
+        return redirect(url_for('auth.profile'))
+    
+    return render_template('auth/change_password.html')
+```
+
+Dan template login:
+
+```html:%5Cnababannono-sys%5CLPM%5Capp%5Ctemplates%5Cauth%5Clogin.html
+{% extends "base.html" %}
+
+{% block title %}Login - LPM Universitas HKBP Nommensen{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-md-6 col-lg-5">
+            <div class="card shadow-lg border-0">
+                <div class="card-body p-5">
+                    <!-- Logo -->
+                    <div class="text-center mb-4">
+                        <img src="{{ url_for('static', filename='images/logo-lpm.png') }}" 
+                             alt="Logo LPM" width="80" class="mb-3">
+                        <h4 class="fw-bold text-primary">Login Admin LPM</h4>
+                        <p class="text-muted">Universitas HKBP Nommensen</p>
+                    </div>
+                    
+                    <!-- Login Form -->
+                    <
